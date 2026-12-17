@@ -1,0 +1,65 @@
+import { MigrationInterface, QueryRunner } from 'typeorm';
+
+export class AddIngestionHistoryTables1760000000003
+  implements MigrationInterface
+{
+  name = 'AddIngestionHistoryTables1760000000003';
+
+  public async up(queryRunner: QueryRunner): Promise<void> {
+    await queryRunner.query(`
+      CREATE TABLE IF NOT EXISTS "TB_H_INGESTION_RUN" (
+        "RUN_ID" UUID NOT NULL,
+        "STARTED_AT" TIMESTAMPTZ NOT NULL DEFAULT now(),
+        "FINISHED_AT" TIMESTAMPTZ,
+        "STATUS" VARCHAR(16) NOT NULL,
+        "POS_FILES_COUNT" INTEGER NOT NULL DEFAULT 0,
+        "POS_RAW_ROWS" INTEGER NOT NULL DEFAULT 0,
+        "POS_UNIQUE_ROWS" INTEGER NOT NULL DEFAULT 0,
+        "ONLINE_RAW_ROWS" INTEGER NOT NULL DEFAULT 0,
+        "ONLINE_UNIQUE_ROWS" INTEGER NOT NULL DEFAULT 0,
+        "IMPACTED_STORE_DAYS" INTEGER NOT NULL DEFAULT 0,
+        "CHANGED_STORE_DAYS" INTEGER NOT NULL DEFAULT 0,
+        "ERROR_MESSAGE" TEXT,
+        CONSTRAINT "PK_TB_H_INGESTION_RUN" PRIMARY KEY ("RUN_ID")
+      )
+    `);
+
+    await queryRunner.query(`
+      CREATE TABLE IF NOT EXISTS "TB_H_DAILY_SALES_CHANGE" (
+        "ID" BIGSERIAL NOT NULL,
+        "RUN_ID" UUID NOT NULL,
+        "STORE_ID" VARCHAR(16) NOT NULL,
+        "BUSINESS_DATE" DATE NOT NULL,
+        "CHANGE_TYPE" VARCHAR(16) NOT NULL,
+        "PREV_POS_NET_IDR" BIGINT,
+        "NEW_POS_NET_IDR" BIGINT NOT NULL,
+        "PREV_ONLINE_NET_IDR" BIGINT,
+        "NEW_ONLINE_NET_IDR" BIGINT NOT NULL,
+        "PREV_NET_REVENUE_IDR" BIGINT,
+        "NEW_NET_REVENUE_IDR" BIGINT NOT NULL,
+        "DELTA_NET_REVENUE_IDR" BIGINT NOT NULL,
+        "RECORDED_AT" TIMESTAMPTZ NOT NULL DEFAULT now(),
+        CONSTRAINT "PK_TB_H_DAILY_SALES_CHANGE" PRIMARY KEY ("ID"),
+        CONSTRAINT "FK_TB_H_DAILY_SALES_CHANGE_RUN" FOREIGN KEY ("RUN_ID")
+          REFERENCES "TB_H_INGESTION_RUN"("RUN_ID") ON DELETE RESTRICT,
+        CONSTRAINT "FK_TB_H_DAILY_SALES_CHANGE_STORE" FOREIGN KEY ("STORE_ID")
+          REFERENCES "TB_M_STORE"("STORE_ID") ON DELETE RESTRICT
+      )
+    `);
+
+    await queryRunner.query(`
+      CREATE INDEX IF NOT EXISTS "IDX_H_DAILY_SALES_STORE_BDATE"
+      ON "TB_H_DAILY_SALES_CHANGE" ("STORE_ID", "BUSINESS_DATE", "RECORDED_AT" DESC)
+    `);
+
+    await queryRunner.query(`
+      CREATE INDEX IF NOT EXISTS "IDX_H_DAILY_SALES_RUN_ID"
+      ON "TB_H_DAILY_SALES_CHANGE" ("RUN_ID")
+    `);
+  }
+
+  public async down(queryRunner: QueryRunner): Promise<void> {
+    await queryRunner.query(`DROP TABLE IF EXISTS "TB_H_DAILY_SALES_CHANGE"`);
+    await queryRunner.query(`DROP TABLE IF EXISTS "TB_H_INGESTION_RUN"`);
+  }
+}

@@ -3,8 +3,10 @@ import * as bcrypt from 'bcrypt';
 import { Redis } from 'ioredis';
 import { v4 as uuidv4 } from 'uuid';
 import { UserRoleEnum } from '../../../domain/enums/module-permissions.enum.js';
+import { computeDailySalesChanges } from '../../../domain/services/daily-sales-change.helper.js';
 import { RevenueCalculatorService } from '../../../domain/services/revenue-calculator.service.js';
 import type {
+  DailySalesAggregate,
   NormalizedOnlineEvent,
   NormalizedPosLine,
 } from '../../../domain/services/revenue-calculator.service.interface.js';
@@ -208,9 +210,30 @@ async function main(): Promise<void> {
   );
 
   await AppDataSource.initialize();
+  const runId = uuidv4();
   try {
     console.log('[Ingest] Running TypeORM migrations...');
     await AppDataSource.runMigrations();
+
+    // Open audit run record in TB_H_INGESTION_RUN
+    await AppDataSource.query(
+      `
+      INSERT INTO "TB_H_INGESTION_RUN" (
+        "RUN_ID", "STARTED_AT", "STATUS",
+        "POS_FILES_COUNT", "POS_RAW_ROWS", "POS_UNIQUE_ROWS",
+        "ONLINE_RAW_ROWS", "ONLINE_UNIQUE_ROWS"
+      )
+      VALUES ($1, now(), 'RUNNING', $2, $3, $4, $5, $6)
+      `,
+      [
+        runId,
+        posFilesCount,
+        rawPosLines.length,
+        posLines.length,
+        rawOnlineEvents.length,
+        onlineEvents.length,
+      ],
+    );
 
     console.log('[Ingest] Upserting TB_M_STORE...');
     const storeRepo = AppDataSource.getRepository(StoreEntity);
@@ -252,10 +275,49 @@ async function main(): Promise<void> {
     const impactedDates = Array.from(impactedPairs.values()).map((p) => p.businessDate);
 
     console.log(
-      `[Ingest] Targeted upsert of ${impactedPairs.size} impacted store-days into TB_R_DAILY_SALES...`,
+      `[Ingest] Targeted upsert of ${impactedPairs.size} impacted store-days into TB_R_DAILY_SALES (with TB_H_DAILY_SALES_CHANGE audit)...`,
     );
+    let changedCount = 0;
     await AppDataSource.transaction(async (manager) => {
-      await manager.query(
+      // 1. Snapshot prior TB_R_DAILY_SALES values for impacted store-days
+      const priorRows = (await manager.query(
+        `
+        WITH impacted AS (
+          SELECT store_id, business_date
+          FROM unnest($1::varchar[], $2::date[]) AS t(store_id, business_date)
+        )
+        SELECT
+          d."STORE_ID" AS "storeId",
+          TO_CHAR(d."BUSINESS_DATE", 'YYYY-MM-DD') AS "businessDate",
+          d."POS_NET_REVENUE_IDR"::BIGINT AS "posNetRevenueIdr",
+          d."ONLINE_NET_REVENUE_IDR"::BIGINT AS "onlineNetRevenueIdr",
+          d."NET_REVENUE_IDR"::BIGINT AS "netRevenueIdr"
+        FROM "TB_R_DAILY_SALES" d
+        INNER JOIN impacted i
+          ON d."STORE_ID" = i.store_id AND d."BUSINESS_DATE" = i.business_date
+        `,
+        [impactedStoreIds, impactedDates],
+      )) as Array<{
+        storeId: string;
+        businessDate: string;
+        posNetRevenueIdr: string;
+        onlineNetRevenueIdr: string;
+        netRevenueIdr: string;
+      }>;
+
+      const priorMap = new Map<string, DailySalesAggregate>();
+      for (const r of priorRows) {
+        priorMap.set(`${r.storeId}|${r.businessDate}`, {
+          storeId: r.storeId,
+          businessDate: r.businessDate,
+          posNetRevenueIdr: Number(r.posNetRevenueIdr),
+          onlineNetRevenueIdr: Number(r.onlineNetRevenueIdr),
+          netRevenueIdr: Number(r.netRevenueIdr),
+        });
+      }
+
+      // 2. Recompute and upsert impacted rows into TB_R_DAILY_SALES, returning new totals
+      const upsertedRows = (await manager.query(
         `
         WITH impacted AS (
           SELECT store_id, business_date
@@ -293,10 +355,91 @@ async function main(): Promise<void> {
           "ONLINE_NET_REVENUE_IDR" = EXCLUDED."ONLINE_NET_REVENUE_IDR",
           "NET_REVENUE_IDR" = EXCLUDED."NET_REVENUE_IDR",
           "UPDATED_AT" = now()
+        RETURNING
+          "STORE_ID" AS "storeId",
+          TO_CHAR("BUSINESS_DATE", 'YYYY-MM-DD') AS "businessDate",
+          "POS_NET_REVENUE_IDR"::BIGINT AS "posNetRevenueIdr",
+          "ONLINE_NET_REVENUE_IDR"::BIGINT AS "onlineNetRevenueIdr",
+          "NET_REVENUE_IDR"::BIGINT AS "netRevenueIdr"
         `,
         [impactedStoreIds, impactedDates],
+      )) as Array<{
+        storeId: string;
+        businessDate: string;
+        posNetRevenueIdr: string;
+        onlineNetRevenueIdr: string;
+        netRevenueIdr: string;
+      }>;
+
+      // 3. Append ONLY actual INITIAL/REVISED deltas into TB_H_DAILY_SALES_CHANGE
+      const changes = computeDailySalesChanges(
+        priorMap,
+        upsertedRows.map((r) => ({
+          storeId: r.storeId,
+          businessDate: r.businessDate,
+          posNetRevenueIdr: Number(r.posNetRevenueIdr),
+          onlineNetRevenueIdr: Number(r.onlineNetRevenueIdr),
+          netRevenueIdr: Number(r.netRevenueIdr),
+        })),
       );
+      changedCount = changes.length;
+
+      for (let i = 0; i < changes.length; i += BATCH_SIZE) {
+        const chunk = changes.slice(i, i + BATCH_SIZE);
+        const cols = 11;
+        const ph: string[] = [];
+        const vals: unknown[] = [];
+        for (let j = 0; j < chunk.length; j++) {
+          const c = chunk[j];
+          const b = j * cols;
+          ph.push(
+            `($${b + 1},$${b + 2},$${b + 3},$${b + 4},$${b + 5},$${b + 6},$${b + 7},$${b + 8},$${b + 9},$${b + 10},$${b + 11})`,
+          );
+          vals.push(
+            runId,
+            c.storeId,
+            c.businessDate,
+            c.changeType,
+            c.prevPosNetIdr === null ? null : String(c.prevPosNetIdr),
+            String(c.newPosNetIdr),
+            c.prevOnlineNetIdr === null ? null : String(c.prevOnlineNetIdr),
+            String(c.newOnlineNetIdr),
+            c.prevNetRevenueIdr === null ? null : String(c.prevNetRevenueIdr),
+            String(c.newNetRevenueIdr),
+            String(c.deltaNetRevenueIdr),
+          );
+        }
+        await manager.query(
+          `
+          INSERT INTO "TB_H_DAILY_SALES_CHANGE" (
+            "RUN_ID", "STORE_ID", "BUSINESS_DATE", "CHANGE_TYPE",
+            "PREV_POS_NET_IDR", "NEW_POS_NET_IDR",
+            "PREV_ONLINE_NET_IDR", "NEW_ONLINE_NET_IDR",
+            "PREV_NET_REVENUE_IDR", "NEW_NET_REVENUE_IDR",
+            "DELTA_NET_REVENUE_IDR"
+          )
+          VALUES ${ph.join(',')}
+          `,
+          vals,
+        );
+      }
     });
+
+    await AppDataSource.query(
+      `
+      UPDATE "TB_H_INGESTION_RUN"
+      SET "FINISHED_AT" = now(),
+          "STATUS" = 'SUCCESS',
+          "IMPACTED_STORE_DAYS" = $2,
+          "CHANGED_STORE_DAYS" = $3
+      WHERE "RUN_ID" = $1
+      `,
+      [runId, impactedPairs.size, changedCount],
+    );
+
+    console.log(
+      `[Ingest] Recorded run ${runId} in TB_H_INGESTION_RUN (${changedCount} changed store-days logged in TB_H_DAILY_SALES_CHANGE).`,
+    );
 
     const septSummary = await AppDataSource.query(`
       SELECT
@@ -372,6 +515,18 @@ async function main(): Promise<void> {
     console.log(
       `[Ingest] Done in ${((Date.now() - startedAt) / 1000).toFixed(2)}s.`,
     );
+  } catch (err) {
+    await AppDataSource.query(
+      `
+      UPDATE "TB_H_INGESTION_RUN"
+      SET "FINISHED_AT" = now(),
+          "STATUS" = 'FAILED',
+          "ERROR_MESSAGE" = $2
+      WHERE "RUN_ID" = $1
+      `,
+      [runId, err instanceof Error ? err.message : String(err)],
+    ).catch(() => undefined);
+    throw err;
   } finally {
     await AppDataSource.destroy();
   }
