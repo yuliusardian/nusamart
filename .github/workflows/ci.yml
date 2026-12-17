@@ -1,0 +1,58 @@
+name: CI — Build, Unit, E2E & CSV Contract Validation
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  backend:
+    name: Backend (NestJS + Unit + E2E + CSV Contract)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: application/backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: application/backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build NestJS
+        run: npm run build
+
+      - name: Run unit & CSV contract tests
+        run: npm test
+
+      - name: Run E2E & API contract tests
+        run: npm run test:e2e
+
+  frontend:
+    name: Frontend (Vue 3 + Type-check + Unit + Bundle)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: application/frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: application/frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check and production build
+        run: npm run build:check
+
+      - name: Run unit tests
+        run: npm run test:unit
