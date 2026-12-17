@@ -28,7 +28,15 @@ function createMockRepo(): DailySalesRepositoryInterface {
       },
     }),
     findForExport: vi.fn().mockResolvedValue([
-      { storeId: 'S017', businessDate: '2026-09-14', netRevenueIdr: 8928200 },
+      {
+        storeId: 'S017',
+        storeName: 'NusaMart Manokwari',
+        timezone: 'WIT',
+        businessDate: '2026-09-14',
+        posNetRevenueIdr: 6034200,
+        onlineNetRevenueIdr: 2894000,
+        netRevenueIdr: 8928200,
+      },
     ]),
   };
 }
@@ -142,5 +150,30 @@ describe('Sales Use Cases RBAC & Validation', () => {
 
     expect(repo.findPaginated).toHaveBeenCalledTimes(1);
     expect(mockCache.set).toHaveBeenCalledTimes(1);
+  });
+
+  it('exports strict 3-column CSV by default and 7-column detailed CSV when requested', async () => {
+    const repo = createMockRepo();
+    const uc = new ExportDailySalesUseCases(
+      repo,
+      new RevenueCalculatorService(),
+    );
+    const actor = {
+      sub: 'u0',
+      username: 'finance',
+      role: UserRoleEnum.FINANCE,
+      storeId: null,
+    };
+
+    const standardCsv = await uc.execute({ actor });
+    expect(standardCsv.trim().split('\n')[0]).toBe(
+      'store_id,business_date,net_revenue_idr',
+    );
+
+    const detailedCsv = await uc.execute({ actor, format: 'detailed' });
+    expect(detailedCsv.trim().split('\n')[0]).toBe(
+      'store_id,store_name,timezone,business_date,pos_net_revenue_idr,online_net_revenue_idr,net_revenue_idr',
+    );
+    expect(detailedCsv).toContain('NusaMart Manokwari');
   });
 });

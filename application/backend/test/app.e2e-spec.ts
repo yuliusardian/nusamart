@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
@@ -58,22 +59,77 @@ function makeUser(opts: {
   return u;
 }
 
-describe('NusaMart Store Portal API (e2e — PASETO + RBAC + Real Dataset)', () => {
+function buildFixtureDataset(): {
+  stores: Map<string, StoreReference>;
+  allDaily: DailySalesAggregate[];
+} {
+  const stores = new Map<string, StoreReference>([
+    [
+      'S001',
+      {
+        storeId: 'S001',
+        storeName: 'NusaMart Flagship Jakarta',
+        city: 'Jakarta',
+        timezone: 'WIB',
+        status: 'active',
+        openedDate: '2014-03-01',
+      },
+    ],
+    [
+      'S017',
+      {
+        storeId: 'S017',
+        storeName: 'NusaMart Manokwari',
+        city: 'Manokwari',
+        timezone: 'WIT',
+        status: 'active',
+        openedDate: '2023-11-01',
+      },
+    ],
+  ]);
+
+  const allDaily: DailySalesAggregate[] = [
+    {
+      storeId: 'S001',
+      businessDate: '2026-09-14',
+      posNetRevenueIdr: 50_000_000,
+      onlineNetRevenueIdr: 25_000_000,
+      netRevenueIdr: 75_000_000,
+    },
+    {
+      storeId: 'S017',
+      businessDate: '2026-09-14',
+      posNetRevenueIdr: 6_034_200,
+      onlineNetRevenueIdr: 2_894_000,
+      netRevenueIdr: 8_928_200,
+    },
+  ];
+  return { stores, allDaily };
+}
+
+describe('NusaMart Store Portal API (e2e — PASETO + RBAC + API Contract)', () => {
   let app: INestApplication;
   let financeToken: string;
   let s017Token: string;
+  let usingFullDataset = false;
 
   beforeAll(async () => {
     const calc = new RevenueCalculatorService();
     const dataDir = resolve(process.cwd(), '../../candidate/data');
-    const { stores, posLines, onlineEvents } = loadAllNormalizedData(
-      dataDir,
-      calc,
-    );
-    const allDaily: DailySalesAggregate[] = calc.aggregateDailySales(
-      posLines,
-      onlineEvents,
-    );
+
+    let stores: Map<string, StoreReference>;
+    let allDaily: DailySalesAggregate[];
+
+    if (existsSync(dataDir)) {
+      usingFullDataset = true;
+      const loaded = loadAllNormalizedData(dataDir, calc);
+      stores = loaded.stores;
+      allDaily = calc.aggregateDailySales(loaded.posLines, loaded.onlineEvents);
+    } else {
+      const fixture = buildFixtureDataset();
+      stores = fixture.stores;
+      allDaily = fixture.allDaily;
+    }
 
     const passwordHash = await bcrypt.hash('P@ssw0rd', 4);
     const users = [
@@ -161,7 +217,10 @@ describe('NusaMart Store Portal API (e2e — PASETO + RBAC + Real Dataset)', () 
               page: filter.page,
               pageSize: filter.pageSize,
               totalItems: filtered.length,
-              totalPages: Math.max(1, Math.ceil(filtered.length / filter.pageSize)),
+              totalPages: Math.max(
+                1,
+                Math.ceil(filtered.length / filter.pageSize),
+              ),
             },
           },
         };
@@ -174,11 +233,18 @@ describe('NusaMart Store Portal API (e2e — PASETO + RBAC + Real Dataset)', () 
               r.businessDate <= filter.to &&
               (!filter.storeId || r.storeId === filter.storeId),
           )
-          .map((r) => ({
-            storeId: r.storeId,
-            businessDate: r.businessDate,
-            netRevenueIdr: r.netRevenueIdr,
-          })),
+          .map((r) => {
+            const st = stores.get(r.storeId);
+            return {
+              storeId: r.storeId,
+              storeName: st?.storeName ?? r.storeId,
+              timezone: st?.timezone ?? 'WIB',
+              businessDate: r.businessDate,
+              posNetRevenueIdr: r.posNetRevenueIdr,
+              onlineNetRevenueIdr: r.onlineNetRevenueIdr,
+              netRevenueIdr: r.netRevenueIdr,
+            };
+          }),
     };
 
     const userRepo = {
@@ -257,7 +323,7 @@ describe('NusaMart Store Portal API (e2e — PASETO + RBAC + Real Dataset)', () 
     await request(app.getHttpServer()).get('/api/stores').expect(401);
   });
 
-  it('authenticates users with encrypted PASETO v3.local tokens and rejects bad passwords', async () => {
+  it('satisfies /api/auth/login and /api/auth/me frontend contract with PASETO v3.local', async () => {
     await request(app.getHttpServer())
       .post('/api/auth/login')
       .send({ username: 'finance', password: 'wrong' })
@@ -267,28 +333,59 @@ describe('NusaMart Store Portal API (e2e — PASETO + RBAC + Real Dataset)', () 
       .post('/api/auth/login')
       .send({ username: 'finance', password: 'P@ssw0rd' })
       .expect(200);
-    expect(finRes.body.data.accessToken).toMatch(/^v3\.local\./);
-    expect(finRes.body.data.user.role).toBe('finance');
+
+    expect(finRes.body).toEqual(
+      expect.objectContaining({
+        status: expect.objectContaining({ code: 200 }),
+        data: expect.objectContaining({
+          accessToken: expect.stringMatching(/^v3\.local\./),
+          user: expect.objectContaining({
+            id: expect.any(String),
+            username: 'finance',
+            fullName: expect.any(String),
+            role: 'finance',
+            storeId: null,
+          }),
+        }),
+        meta: expect.objectContaining({ timestamp: expect.any(String) }),
+      }),
+    );
     financeToken = finRes.body.data.accessToken;
 
     const mgrRes = await request(app.getHttpServer())
       .post('/api/auth/login')
       .send({ username: 'manager.s017', password: 'P@ssw0rd' })
       .expect(200);
-    expect(mgrRes.body.data.accessToken).toMatch(/^v3\.local\./);
-    expect(mgrRes.body.data.user.storeId).toBe('S017');
-    expect(mgrRes.body.data.user.timezone).toBe('WIT');
+    expect(mgrRes.body.data.user).toEqual(
+      expect.objectContaining({
+        role: 'store_manager',
+        storeId: 'S017',
+        storeName: 'NusaMart Manokwari',
+        timezone: 'WIT',
+      }),
+    );
     s017Token = mgrRes.body.data.accessToken;
+
+    const meRes = await request(app.getHttpServer())
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${s017Token}`)
+      .expect(200);
+    expect(meRes.body.data).toEqual(
+      expect.objectContaining({
+        username: 'manager.s017',
+        role: 'store_manager',
+        storeId: 'S017',
+        timezone: 'WIT',
+      }),
+    );
   });
 
   it('enforces strict RBAC isolation for store_manager S017 and matches Yohana ticket exact figure', async () => {
-    // Store manager cannot list all stores
     await request(app.getHttpServer())
       .get('/api/stores')
       .set('Authorization', `Bearer ${s017Token}`)
       .expect(403);
 
-    // Store manager cannot peek at S001 revenue or CSV export
     await request(app.getHttpServer())
       .get('/api/sales/daily?storeId=S001')
       .set('Authorization', `Bearer ${s017Token}`)
@@ -299,48 +396,98 @@ describe('NusaMart Store Portal API (e2e — PASETO + RBAC + Real Dataset)', () 
       .set('Authorization', `Bearer ${s017Token}`)
       .expect(403);
 
-    // Store manager viewing own store on 2026-09-14 (WITHOUT passing storeId) sees exact IDR 8,928,200
+    // Store manager omits storeId; backend derives S017 from encrypted PASETO token
     const res = await request(app.getHttpServer())
       .get('/api/sales/daily?from=2026-09-14&to=2026-09-14')
       .set('Authorization', `Bearer ${s017Token}`)
       .expect(200);
 
     expect(res.headers['cache-control']).toContain('private');
-    expect(Array.isArray(res.body.data)).toBe(true);
-    expect(res.body.data).toHaveLength(1);
-    expect(res.body.data[0].storeId).toBe('S017');
-    expect(res.body.data[0].netRevenueIdr).toBe(8_928_200);
-    expect(res.body.meta.pagination.totalItems).toBe(1);
-    expect(res.body.meta.summary.totalNetRevenueIdr).toBe(8_928_200);
+    expect(res.body).toEqual(
+      expect.objectContaining({
+        status: expect.objectContaining({ code: 200 }),
+        data: [
+          expect.objectContaining({
+            storeId: 'S017',
+            storeName: 'NusaMart Manokwari',
+            timezone: 'WIT',
+            businessDate: '2026-09-14',
+            posNetRevenueIdr: 6_034_200,
+            onlineNetRevenueIdr: 2_894_000,
+            netRevenueIdr: 8_928_200,
+          }),
+        ],
+        meta: expect.objectContaining({
+          timestamp: expect.any(String),
+          summary: expect.objectContaining({
+            totalNetRevenueIdr: 8_928_200,
+            rowCount: 1,
+            storeCount: 1,
+          }),
+          pagination: {
+            page: 1,
+            pageSize: 30,
+            totalItems: 1,
+            totalPages: 1,
+          },
+        }),
+      }),
+    );
   });
 
-  it('allows finance to view all 40 stores, verify IDR 16.705B total, and export daily_sales.csv', async () => {
+  it('satisfies Finance Shape B contract, standard 3-col CSV, and detailed 7-col CSV', async () => {
     const storesRes = await request(app.getHttpServer())
       .get('/api/stores')
       .set('Authorization', `Bearer ${financeToken}`)
       .expect(200);
-    expect(storesRes.body.data).toHaveLength(40);
+    expect(Array.isArray(storesRes.body.data)).toBe(true);
+    expect(storesRes.body.data[0]).toEqual(
+      expect.objectContaining({
+        storeId: expect.any(String),
+        storeName: expect.any(String),
+        city: expect.any(String),
+        timezone: expect.stringMatching(/^(WIB|WITA|WIT)$/),
+      }),
+    );
 
     const salesRes = await request(app.getHttpServer())
       .get('/api/sales/daily?from=2026-09-01&to=2026-09-30&pageSize=30')
       .set('Authorization', `Bearer ${financeToken}`)
       .expect(200);
     expect(Array.isArray(salesRes.body.data)).toBe(true);
-    expect(salesRes.body.data).toHaveLength(30);
-    expect(salesRes.body.meta.summary.totalNetRevenueIdr).toBe(16_705_323_500);
-    expect(salesRes.body.meta.summary.storeCount).toBe(40);
-    expect(salesRes.body.meta.pagination.totalItems).toBe(1200);
-    expect(salesRes.body.meta.pagination.totalPages).toBe(40);
 
-    const csvRes = await request(app.getHttpServer())
+    const stdCsvRes = await request(app.getHttpServer())
       .get('/api/sales/daily/export?from=2026-09-01&to=2026-09-30')
       .set('Authorization', `Bearer ${financeToken}`)
       .expect(200);
+    expect(stdCsvRes.headers['content-type']).toContain('text/csv');
+    expect(stdCsvRes.headers['content-disposition']).toContain('daily_sales.csv');
+    const stdLines = stdCsvRes.text.trim().split('\n');
+    expect(stdLines[0]).toBe('store_id,business_date,net_revenue_idr');
+    expect(stdLines).toContain('S017,2026-09-14,8928200');
 
-    expect(csvRes.headers['content-type']).toContain('text/csv');
-    const lines = csvRes.text.trim().split('\n');
-    expect(lines[0]).toBe('store_id,business_date,net_revenue_idr');
-    expect(lines).toHaveLength(1201);
-    expect(lines).toContain('S017,2026-09-14,8928200');
+    const detailedCsvRes = await request(app.getHttpServer())
+      .get('/api/sales/daily/export?from=2026-09-14&to=2026-09-14&format=detailed')
+      .set('Authorization', `Bearer ${financeToken}`)
+      .expect(200);
+    expect(detailedCsvRes.headers['content-disposition']).toContain(
+      'daily_sales_detailed.csv',
+    );
+    const detLines = detailedCsvRes.text.trim().split('\n');
+    expect(detLines[0]).toBe(
+      'store_id,store_name,timezone,business_date,pos_net_revenue_idr,online_net_revenue_idr,net_revenue_idr',
+    );
+    expect(detLines).toContain(
+      'S017,NusaMart Manokwari,WIT,2026-09-14,6034200,2894000,8928200',
+    );
+
+    if (usingFullDataset) {
+      expect(storesRes.body.data).toHaveLength(40);
+      expect(salesRes.body.meta.summary.totalNetRevenueIdr).toBe(16_705_323_500);
+      expect(salesRes.body.meta.summary.storeCount).toBe(40);
+      expect(salesRes.body.meta.pagination.totalItems).toBe(1200);
+      expect(salesRes.body.meta.pagination.totalPages).toBe(40);
+      expect(stdLines).toHaveLength(1201);
+    }
   });
 });
