@@ -7,11 +7,14 @@ import {
   resolveAuthorizedStoreScope,
 } from './get-daily-sales.use-cases.js';
 
+export type DailySalesExportFormat = 'standard' | 'detailed';
+
 export interface ExportDailySalesInput {
   actor: AuthenticatedActor;
   from?: string;
   to?: string;
   storeId?: string;
+  format?: DailySalesExportFormat;
 }
 
 export class ExportDailySalesUseCases implements UseCasesInterface {
@@ -29,6 +32,10 @@ export class ExportDailySalesUseCases implements UseCasesInterface {
       to,
       storeId,
     });
+
+    if (input.format === 'detailed') {
+      return this.revenueCalculator.formatDetailedDailySalesCsv(rows);
+    }
 
     return this.revenueCalculator.formatDailySalesCsv(rows);
   }

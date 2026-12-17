@@ -1,5 +1,6 @@
 import { reactive, ref } from 'vue'
 import { salesRepository } from '../../data/SalesApiRepository'
+import type { CsvExportFormat, SalesRepository } from '../../domain/SalesRepository'
 import type {
   DailySaleRecord,
   DailySalesSummary,
@@ -7,7 +8,10 @@ import type {
   StoreOption,
 } from '../../domain/DailySale'
 
-export function useDailySales(options: { canFilterByStore: boolean }) {
+export function useDailySales(
+  options: { canFilterByStore: boolean },
+  repo: SalesRepository = salesRepository,
+) {
   const filters = reactive({
     from: '2026-09-01',
     to: '2026-09-30',
@@ -46,7 +50,7 @@ export function useDailySales(options: { canFilterByStore: boolean }) {
   async function fetchStores(): Promise<void> {
     if (!options.canFilterByStore) return
     try {
-      stores.value = await salesRepository.getStores()
+      stores.value = await repo.getStores()
     } catch {
       // Non-fatal
     }
@@ -59,7 +63,7 @@ export function useDailySales(options: { canFilterByStore: boolean }) {
     loading.value = true
     error.value = null
     try {
-      const res = await salesRepository.getDailySales(
+      const res = await repo.getDailySales(
         {
           from: filters.from,
           to: filters.to,
@@ -80,25 +84,26 @@ export function useDailySales(options: { canFilterByStore: boolean }) {
     }
   }
 
-  async function exportCsv(): Promise<void> {
+  async function exportCsv(format: CsvExportFormat = 'standard'): Promise<void> {
     exporting.value = true
     error.value = null
     try {
-      const blob = await salesRepository.exportDailySalesCsv({
+      const blob = await repo.exportDailySalesCsv({
         from: filters.from,
         to: filters.to,
         storeId: resolvedStoreParam(),
+        format: format === 'detailed' ? 'detailed' : undefined,
       })
       const url = URL.createObjectURL(blob)
       const anchor = document.createElement('a')
       anchor.href = url
-      anchor.download = 'daily_sales.csv'
+      anchor.download = format === 'detailed' ? 'daily_sales_detailed.csv' : 'daily_sales.csv'
       document.body.appendChild(anchor)
       anchor.click()
       anchor.remove()
       URL.revokeObjectURL(url)
     } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Failed to export daily_sales.csv'
+      error.value = err instanceof Error ? err.message : 'Failed to export CSV'
     } finally {
       exporting.value = false
     }

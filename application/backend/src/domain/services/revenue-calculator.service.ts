@@ -18,6 +18,21 @@ const TZ_OFFSET_HOURS: Record<StoreTimezone, number> = {
 
 const DEFAULT_VAT_RATE_PERCENT = 11;
 
+const REQUIRED_POS_COLUMNS = [
+  'txn_id',
+  'line_no',
+  'store_id',
+  'pos_terminal',
+  'pos_version',
+  'txn_time',
+  'txn_type',
+  'sku',
+  'qty',
+  'unit_price',
+  'amount',
+  'payment_method',
+] as const;
+
 /**
  * Pure domain implementation of NusaMart Finance's net revenue rules.
  * Zero framework or database dependencies — safe to unit test directly and reuse in both
@@ -63,6 +78,14 @@ export class RevenueCalculatorService implements RevenueCalculatorServiceInterfa
     const record: Record<string, string> = {};
     for (let i = 0; i < header.length; i++) {
       record[header[i].trim()] = (row[i] ?? '').trim();
+    }
+
+    for (const col of REQUIRED_POS_COLUMNS) {
+      if (!(col in record)) {
+        throw new Error(
+          `POS CSV missing required column "${col}" in ${sourceFolder}`,
+        );
+      }
     }
 
     const storeId = record['store_id'];
@@ -267,6 +290,30 @@ export class RevenueCalculatorService implements RevenueCalculatorServiceInterfa
     const lines = ['store_id,business_date,net_revenue_idr'];
     for (const row of sorted) {
       lines.push(`${row.storeId},${row.businessDate},${row.netRevenueIdr}`);
+    }
+    return `${lines.join('\n')}\n`;
+  }
+
+  formatDetailedDailySalesCsv(
+    rows: ReadonlyArray<
+      DailySalesAggregate & { storeName: string; timezone: StoreTimezone }
+    >,
+  ): string {
+    const sorted = [...rows].sort((a, b) => {
+      if (a.storeId !== b.storeId) return a.storeId.localeCompare(b.storeId);
+      return a.businessDate.localeCompare(b.businessDate);
+    });
+    const escapeCsv = (val: string): string =>
+      val.includes(',') || val.includes('"') || val.includes('\n')
+        ? `"${val.replace(/"/g, '""')}"`
+        : val;
+    const lines = [
+      'store_id,store_name,timezone,business_date,pos_net_revenue_idr,online_net_revenue_idr,net_revenue_idr',
+    ];
+    for (const row of sorted) {
+      lines.push(
+        `${row.storeId},${escapeCsv(row.storeName)},${row.timezone},${row.businessDate},${row.posNetRevenueIdr},${row.onlineNetRevenueIdr},${row.netRevenueIdr}`,
+      );
     }
     return `${lines.join('\n')}\n`;
   }

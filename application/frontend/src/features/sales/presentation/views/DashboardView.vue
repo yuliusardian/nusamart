@@ -132,7 +132,7 @@ onMounted(async () => {
             </select>
           </div>
 
-          <div class="flex gap-2">
+          <div class="flex flex-wrap gap-2">
             <button
               type="submit"
               :disabled="sales.loading.value"
@@ -143,10 +143,20 @@ onMounted(async () => {
             <button
               type="button"
               :disabled="sales.exporting.value"
+              title="Export standard 3-column ledger CSV (daily_sales.csv)"
               class="rounded-lg border border-emerald-700 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-100 disabled:opacity-60 cursor-pointer"
-              @click="sales.exportCsv()"
+              @click="sales.exportCsv('standard')"
             >
               {{ sales.exporting.value ? 'Exporting...' : 'Export CSV' }}
+            </button>
+            <button
+              type="button"
+              :disabled="sales.exporting.value"
+              title="Export detailed CSV with store name, timezone, POS and Online split"
+              class="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-60 cursor-pointer"
+              @click="sales.exportCsv('detailed')"
+            >
+              Detailed
             </button>
           </div>
         </form>

@@ -50,7 +50,11 @@ export interface DailySalesPageResult {
 
 export interface DailySalesExportRow {
   storeId: string;
+  storeName: string;
+  timezone: StoreTimezone;
   businessDate: string;
+  posNetRevenueIdr: number;
+  onlineNetRevenueIdr: number;
   netRevenueIdr: number;
 }
 

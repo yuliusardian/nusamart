@@ -99,7 +99,7 @@ export class DailySalesRepository implements DailySalesRepositoryInterface {
   }): Promise<DailySalesExportRow[]> {
     const qb = this.repository
       .createQueryBuilder('ds')
-      .select(['ds.storeId', 'ds.businessDate', 'ds.netRevenueIdr'])
+      .innerJoinAndSelect('ds.store', 'st')
       .where('ds.businessDate >= :from AND ds.businessDate <= :to', {
         from: filter.from,
         to: filter.to,
@@ -114,7 +114,11 @@ export class DailySalesRepository implements DailySalesRepositoryInterface {
     const rows = await qb.getMany();
     return rows.map((r) => ({
       storeId: r.storeId,
+      storeName: r.store?.storeName ?? r.storeId,
+      timezone: r.store?.timezone ?? 'WIB',
       businessDate: String(r.businessDate).slice(0, 10),
+      posNetRevenueIdr: Number(r.posNetRevenueIdr),
+      onlineNetRevenueIdr: Number(r.onlineNetRevenueIdr),
       netRevenueIdr: Number(r.netRevenueIdr),
     }));
   }

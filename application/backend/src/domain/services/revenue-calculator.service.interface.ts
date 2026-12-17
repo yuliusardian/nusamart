@@ -127,10 +127,20 @@ export interface RevenueCalculatorServiceInterface {
   ): DailySalesAggregate[];
 
   /**
-   * Serializes daily sales rows into the exact CSV contract:
+   * Serializes daily sales rows into the exact graded 3-column CSV contract:
    * `store_id,business_date,net_revenue_idr`
    */
   formatDailySalesCsv(
     rows: ReadonlyArray<Pick<DailySalesAggregate, 'storeId' | 'businessDate' | 'netRevenueIdr'>>,
+  ): string;
+
+  /**
+   * Serializes daily sales rows into an enriched 7-column Finance CSV:
+   * `store_id,store_name,timezone,business_date,pos_net_revenue_idr,online_net_revenue_idr,net_revenue_idr`
+   */
+  formatDetailedDailySalesCsv(
+    rows: ReadonlyArray<
+      DailySalesAggregate & { storeName: string; timezone: StoreTimezone }
+    >,
   ): string;
 }

@@ -1,6 +1,15 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, IsString, Matches, Max, Min } from 'class-validator';
+import {
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  Min,
+} from 'class-validator';
+import type { DailySalesExportFormat } from '../../../../../use-cases/sales/export-daily-sales.use-cases.js';
 
 export class DailySalesQueryDto {
   @ApiPropertyOptional({ example: '2026-09-01' })
@@ -23,6 +32,11 @@ export class DailySalesQueryDto {
   @IsOptional()
   @IsString()
   storeId?: string;
+
+  @ApiPropertyOptional({ example: 'standard', enum: ['standard', 'detailed'] })
+  @IsOptional()
+  @IsIn(['standard', 'detailed'])
+  format?: DailySalesExportFormat;
 
   @ApiPropertyOptional({ example: 1 })
   @IsOptional()

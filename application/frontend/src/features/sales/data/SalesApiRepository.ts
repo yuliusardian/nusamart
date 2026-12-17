@@ -5,7 +5,7 @@ import type {
   DailySalesResponse,
   StoreOption,
 } from '../domain/DailySale'
-import type { SalesRepository } from '../domain/SalesRepository'
+import type { CsvExportFormat, SalesRepository } from '../domain/SalesRepository'
 
 export class SalesApiRepository implements SalesRepository {
   async getDailySales(query: DailySalesQuery, signal?: AbortSignal): Promise<DailySalesResponse> {
@@ -26,12 +26,13 @@ export class SalesApiRepository implements SalesRepository {
   }
 
   async exportDailySalesCsv(
-    query: Pick<DailySalesQuery, 'from' | 'to' | 'storeId'>,
+    query: Pick<DailySalesQuery, 'from' | 'to' | 'storeId'> & { format?: CsvExportFormat },
   ): Promise<Blob> {
     return apiDownloadBlob('/sales/daily/export', {
       from: query.from,
       to: query.to,
       storeId: query.storeId,
+      format: query.format,
     })
   }
 }

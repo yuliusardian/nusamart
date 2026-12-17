@@ -50,15 +50,19 @@ export class SalesController {
     @Query() query: DailySalesQueryDto,
     @Res() res: Response,
   ) {
+    const format = query.format ?? 'standard';
     const csv = await this.exportDailySalesUseCases.getInstance().execute({
       actor: this.extractActor(req.user),
       from: query.from,
       to: query.to,
       storeId: query.storeId,
+      format,
     });
 
+    const filename =
+      format === 'detailed' ? 'daily_sales_detailed.csv' : 'daily_sales.csv';
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', 'attachment; filename="daily_sales.csv"');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.send(csv);
   }
 
