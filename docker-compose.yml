@@ -1,0 +1,77 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USERNAME:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-nusamart_dev_pw}
+      POSTGRES_DB: ${DB_NAME:-nusamart}
+    ports:
+      - "5435:5432"
+    volumes:
+      - nusamart_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-postgres} -d ${DB_NAME:-nusamart}"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: ./application/backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      APP_ENVIRONMENT: production
+      APP_NAME: NusaMart
+      APP_PORT: 3000
+      AUTH_STRATEGY: paseto
+      PASETO_SECRET_KEY: ${PASETO_SECRET_KEY:-4f8a9c12e7b305d6a1f284c90e3b7d51a6c8e0f24b9d1357c8a0e2f4b6d8a1c3}
+      JWT_SECRET: ${JWT_SECRET:-nusamart-fallback-jwt-secret-min-32-chars-2026}
+      JWT_EXPIRATION_TIME: 24h
+      DB_TYPE: postgres
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USERNAME: ${DB_USERNAME:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-nusamart_dev_pw}
+      DB_NAME: ${DB_NAME:-nusamart}
+      DB_IS_SYNC: "false"
+      DB_IS_LOGGING: "false"
+      DB_IS_AUTO_LOAD_ENTITIES: "true"
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      DATA_DIR: /app/candidate/data
+    volumes:
+      - ./candidate/data:/app/candidate/data:ro
+    ports:
+      - "3000:3000"
+
+  frontend:
+    build:
+      context: ./application/frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "8080:80"
+
+volumes:
+  nusamart_pgdata:
