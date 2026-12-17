@@ -1,0 +1,9 @@
+# Ignore raw candidate dataset (42 MB) and scratch files
+candidate/data/
+**/*.csv
+!daily_sales.csv
+
+# Local scratch & docker env overrides
+.env
+.env.docker
+TESTING_NOTES.md
