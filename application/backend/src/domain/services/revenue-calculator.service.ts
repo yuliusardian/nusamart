@@ -141,6 +141,13 @@ export class RevenueCalculatorService implements RevenueCalculatorServiceInterfa
     }
 
     const memberId = record['member_id'] ? record['member_id'] : null;
+    const rawExportedAt = record['exported_at'];
+    const parsedExportedMs = rawExportedAt
+      ? Date.parse(rawExportedAt)
+      : Date.parse(`${txnTime.replace(' ', 'T')}+07:00`);
+    const exportedAt = Number.isNaN(parsedExportedMs)
+      ? new Date(0)
+      : new Date(parsedExportedMs);
 
     // UU PDP Compliance: `cashier_note` is deliberately discarded and never returned.
     return {
@@ -161,6 +168,7 @@ export class RevenueCalculatorService implements RevenueCalculatorServiceInterfa
       paymentMethod: record['payment_method'],
       memberId,
       sourceFolder,
+      exportedAt,
     };
   }
 
@@ -216,26 +224,42 @@ export class RevenueCalculatorService implements RevenueCalculatorServiceInterfa
     };
   }
 
+  deduplicatePosLines(lines: Iterable<NormalizedPosLine>): NormalizedPosLine[] {
+    const dedup = new Map<string, NormalizedPosLine>();
+    for (const line of lines) {
+      // Composite natural key: txn_id is only unique per store terminal, NOT globally!
+      const key = `${line.storeId}|${line.txnId}|${line.lineNo}`;
+      const existing = dedup.get(key);
+      if (!existing || line.exportedAt.getTime() >= existing.exportedAt.getTime()) {
+        dedup.set(key, line);
+      }
+    }
+    return Array.from(dedup.values());
+  }
+
+  deduplicateOnlineEvents(
+    events: Iterable<NormalizedOnlineEvent>,
+  ): NormalizedOnlineEvent[] {
+    const dedup = new Map<string, NormalizedOnlineEvent>();
+    for (const ev of events) {
+      const existing = dedup.get(ev.eventId);
+      if (
+        !existing ||
+        ev.receivedAtUtc.getTime() >= existing.receivedAtUtc.getTime()
+      ) {
+        dedup.set(ev.eventId, ev);
+      }
+    }
+    return Array.from(dedup.values());
+  }
+
   aggregateDailySales(
     posLines: Iterable<NormalizedPosLine>,
     onlineEvents: Iterable<NormalizedOnlineEvent>,
     dateFilter?: { from?: string; to?: string },
   ): DailySalesAggregate[] {
-    const dedupPos = new Map<string, NormalizedPosLine>();
-    for (const line of posLines) {
-      // Composite natural key: txn_id is only unique per store terminal, NOT globally!
-      const key = `${line.storeId}|${line.txnId}|${line.lineNo}`;
-      if (!dedupPos.has(key)) {
-        dedupPos.set(key, line);
-      }
-    }
-
-    const dedupEvents = new Map<string, NormalizedOnlineEvent>();
-    for (const ev of onlineEvents) {
-      if (!dedupEvents.has(ev.eventId)) {
-        dedupEvents.set(ev.eventId, ev);
-      }
-    }
+    const dedupPos = this.deduplicatePosLines(posLines);
+    const dedupEvents = this.deduplicateOnlineEvents(onlineEvents);
 
     const totals = new Map<string, DailySalesAggregate>();
     const withinRange = (date: string): boolean => {
@@ -260,14 +284,14 @@ export class RevenueCalculatorService implements RevenueCalculatorServiceInterfa
       return entry;
     };
 
-    for (const line of dedupPos.values()) {
+    for (const line of dedupPos) {
       if (!withinRange(line.businessDate)) continue;
       const entry = getOrInit(line.storeId, line.businessDate);
       entry.posNetRevenueIdr += line.netRevenueIdr;
       entry.netRevenueIdr += line.netRevenueIdr;
     }
 
-    for (const ev of dedupEvents.values()) {
+    for (const ev of dedupEvents) {
       if (!withinRange(ev.businessDate)) continue;
       const entry = getOrInit(ev.storeId, ev.businessDate);
       entry.onlineNetRevenueIdr += ev.netRevenueIdr;

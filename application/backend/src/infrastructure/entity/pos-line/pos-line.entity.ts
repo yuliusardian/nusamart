@@ -69,4 +69,7 @@ export class PosLineEntity {
 
   @Column({ name: 'SOURCE_FOLDER', type: 'varchar', length: 32 })
   sourceFolder: string;
+
+  @Column({ name: 'EXPORTED_AT', type: 'timestamptz' })
+  exportedAt: Date;
 }

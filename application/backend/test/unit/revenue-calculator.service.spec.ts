@@ -349,6 +349,92 @@ describe('RevenueCalculatorService', () => {
     expect(agg.find((a) => a.storeId === 'S017')!.netRevenueIdr).toBe(250000);
   });
 
+  it('applies revised POS rows with newer exported_at and ignores older stale replays', () => {
+    const original = calc.normalizePosRow(
+      V1_HEADER,
+      [
+        'T01-900001',
+        '1',
+        'S001',
+        'T01',
+        '4.1.3',
+        '2026-09-10 10:00:00',
+        'SALE',
+        'SKU-1001',
+        '1',
+        '55000',
+        '55000',
+        'CASH',
+        '',
+        '',
+        '2026-09-10T22:00:00+07:00',
+      ],
+      '2026-09-10',
+      SAMPLE_STORES,
+    )!;
+
+    // Revised export uploaded next day correcting amount to 50,000
+    const revised = calc.normalizePosRow(
+      V1_HEADER,
+      [
+        'T01-900001',
+        '1',
+        'S001',
+        'T01',
+        '4.1.3',
+        '2026-09-10 10:00:00',
+        'SALE',
+        'SKU-1001',
+        '1',
+        '55000',
+        '50000',
+        'CASH',
+        '',
+        '',
+        '2026-09-11T08:00:00+07:00',
+      ],
+      '2026-09-11',
+      SAMPLE_STORES,
+    )!;
+
+    // Older partial file replayed later must NOT overwrite the newer revision
+    const olderReplay = {
+      ...original,
+      netRevenueIdr: 55000,
+      exportedAt: new Date('2026-09-10T21:00:00+07:00'),
+    };
+
+    const agg = calc.aggregateDailySales([original, revised, olderReplay], []);
+    expect(agg).toHaveLength(1);
+    expect(agg[0].netRevenueIdr).toBe(50000);
+
+    // Revision changing SALE -> VOID with newer exported_at zeroes revenue
+    const voidedRevision = calc.normalizePosRow(
+      V1_HEADER,
+      [
+        'T01-900001',
+        '1',
+        'S001',
+        'T01',
+        '4.1.3',
+        '2026-09-10 10:00:00',
+        'VOID',
+        'SKU-1001',
+        '1',
+        '55000',
+        '55000',
+        'CASH',
+        '',
+        '',
+        '2026-09-12T08:00:00+07:00',
+      ],
+      '2026-09-12',
+      SAMPLE_STORES,
+    )!;
+    const aggVoided = calc.aggregateDailySales([revised, voidedRevision], []);
+    expect(aggVoided[0].netRevenueIdr).toBe(0);
+  });
+
   it('reconciles full September 2026 dataset exactly against ledger and S017 ticket', () => {
     const dataDir = resolve(process.cwd(), '../../candidate/data');
     if (!existsSync(dataDir)) {

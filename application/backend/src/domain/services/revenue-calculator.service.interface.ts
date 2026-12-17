@@ -34,6 +34,7 @@ export interface NormalizedPosLine {
   paymentMethod: string;
   memberId: string | null;
   sourceFolder: string;
+  exportedAt: Date;
 }
 
 /**
@@ -115,6 +116,20 @@ export interface RevenueCalculatorServiceInterface {
    * Computes exact integer ex-VAT amount in IDR from a VAT-inclusive KasirPro 4.2.0 line amount.
    */
   stripVatFromGross(grossAmountIdr: number, vatRatePercent?: number): number;
+
+  /**
+   * Collapses duplicate POS lines on (storeId, txnId, lineNo) using latest-wins
+   * semantics based on `exportedAt` (>= wins for revised files, older replays ignored).
+   */
+  deduplicatePosLines(lines: Iterable<NormalizedPosLine>): NormalizedPosLine[];
+
+  /**
+   * Collapses duplicate online events on (eventId) using latest-wins semantics
+   * based on `receivedAtUtc` (>= wins for revised events, older replays ignored).
+   */
+  deduplicateOnlineEvents(
+    events: Iterable<NormalizedOnlineEvent>,
+  ): NormalizedOnlineEvent[];
 
   /**
    * Deduplicates normalized POS lines on (storeId, txnId, lineNo) and online events on (eventId),

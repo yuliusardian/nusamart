@@ -4,8 +4,10 @@ import { Redis } from 'ioredis';
 import { v4 as uuidv4 } from 'uuid';
 import { UserRoleEnum } from '../../../domain/enums/module-permissions.enum.js';
 import { RevenueCalculatorService } from '../../../domain/services/revenue-calculator.service.js';
-import { OnlineEventEntity } from '../../entity/online-event/online-event.entity.js';
-import { PosLineEntity } from '../../entity/pos-line/pos-line.entity.js';
+import type {
+  NormalizedOnlineEvent,
+  NormalizedPosLine,
+} from '../../../domain/services/revenue-calculator.service.interface.js';
 import { StoreEntity } from '../../entity/store/store.entity.js';
 import {
   loadAllNormalizedData,
@@ -57,6 +59,131 @@ async function seedDefaultUsers(): Promise<void> {
   }
 }
 
+async function upsertPosLinesBatch(chunk: NormalizedPosLine[]): Promise<void> {
+  const numCols = 18;
+  const placeholders: string[] = [];
+  const params: unknown[] = [];
+
+  for (let i = 0; i < chunk.length; i++) {
+    const l = chunk[i];
+    const b = i * numCols;
+    placeholders.push(
+      `($${b + 1},$${b + 2},$${b + 3},$${b + 4},$${b + 5},$${b + 6},$${b + 7},$${b + 8},$${b + 9},$${b + 10},$${b + 11},$${b + 12},$${b + 13},$${b + 14},$${b + 15},$${b + 16},$${b + 17},$${b + 18})`,
+    );
+    params.push(
+      l.storeId,
+      l.txnId,
+      l.lineNo,
+      l.posTerminal,
+      l.posVersion,
+      l.txnTime,
+      l.businessDate,
+      l.txnType,
+      l.sku,
+      l.qty,
+      String(l.unitPriceIdr),
+      String(l.discountAmountIdr),
+      String(l.rawAmountIdr),
+      String(l.netRevenueIdr),
+      l.paymentMethod,
+      l.memberId,
+      l.sourceFolder,
+      l.exportedAt,
+    );
+  }
+
+  await AppDataSource.query(
+    `
+    INSERT INTO "TB_T_POS_LINE" (
+      "STORE_ID", "TXN_ID", "LINE_NO", "POS_TERMINAL", "POS_VERSION",
+      "TXN_TIME", "BUSINESS_DATE", "TXN_TYPE", "SKU", "QTY",
+      "UNIT_PRICE_IDR", "DISCOUNT_AMOUNT_IDR", "RAW_AMOUNT_IDR", "NET_REVENUE_IDR",
+      "PAYMENT_METHOD", "MEMBER_ID", "SOURCE_FOLDER", "EXPORTED_AT"
+    )
+    VALUES ${placeholders.join(',')}
+    ON CONFLICT ("STORE_ID", "TXN_ID", "LINE_NO")
+    DO UPDATE SET
+      "POS_TERMINAL" = EXCLUDED."POS_TERMINAL",
+      "POS_VERSION" = EXCLUDED."POS_VERSION",
+      "TXN_TIME" = EXCLUDED."TXN_TIME",
+      "BUSINESS_DATE" = EXCLUDED."BUSINESS_DATE",
+      "TXN_TYPE" = EXCLUDED."TXN_TYPE",
+      "SKU" = EXCLUDED."SKU",
+      "QTY" = EXCLUDED."QTY",
+      "UNIT_PRICE_IDR" = EXCLUDED."UNIT_PRICE_IDR",
+      "DISCOUNT_AMOUNT_IDR" = EXCLUDED."DISCOUNT_AMOUNT_IDR",
+      "RAW_AMOUNT_IDR" = EXCLUDED."RAW_AMOUNT_IDR",
+      "NET_REVENUE_IDR" = EXCLUDED."NET_REVENUE_IDR",
+      "PAYMENT_METHOD" = EXCLUDED."PAYMENT_METHOD",
+      "MEMBER_ID" = EXCLUDED."MEMBER_ID",
+      "SOURCE_FOLDER" = EXCLUDED."SOURCE_FOLDER",
+      "EXPORTED_AT" = EXCLUDED."EXPORTED_AT"
+    WHERE EXCLUDED."EXPORTED_AT" >= "TB_T_POS_LINE"."EXPORTED_AT"
+    `,
+    params,
+  );
+}
+
+async function upsertOnlineEventsBatch(
+  chunk: NormalizedOnlineEvent[],
+): Promise<void> {
+  const numCols = 14;
+  const placeholders: string[] = [];
+  const params: unknown[] = [];
+
+  for (let i = 0; i < chunk.length; i++) {
+    const e = chunk[i];
+    const b = i * numCols;
+    placeholders.push(
+      `($${b + 1},$${b + 2},$${b + 3},$${b + 4},$${b + 5},$${b + 6},$${b + 7},$${b + 8},$${b + 9},$${b + 10},$${b + 11},$${b + 12},$${b + 13},$${b + 14})`,
+    );
+    params.push(
+      e.eventId,
+      e.eventType,
+      e.orderId,
+      e.lineNo,
+      e.storeId,
+      e.eventTimeUtc,
+      e.receivedAtUtc,
+      e.businessDate,
+      e.sku,
+      e.qty,
+      String(e.grossAmountIdr),
+      String(e.taxAmountIdr),
+      String(e.netRevenueIdr),
+      e.memberId,
+    );
+  }
+
+  await AppDataSource.query(
+    `
+    INSERT INTO "TB_T_ONLINE_EVENT" (
+      "EVENT_ID", "EVENT_TYPE", "ORDER_ID", "LINE_NO", "STORE_ID",
+      "EVENT_TIME_UTC", "RECEIVED_AT_UTC", "BUSINESS_DATE", "SKU", "QTY",
+      "GROSS_AMOUNT_IDR", "TAX_AMOUNT_IDR", "NET_REVENUE_IDR", "MEMBER_ID"
+    )
+    VALUES ${placeholders.join(',')}
+    ON CONFLICT ("EVENT_ID")
+    DO UPDATE SET
+      "EVENT_TYPE" = EXCLUDED."EVENT_TYPE",
+      "ORDER_ID" = EXCLUDED."ORDER_ID",
+      "LINE_NO" = EXCLUDED."LINE_NO",
+      "STORE_ID" = EXCLUDED."STORE_ID",
+      "EVENT_TIME_UTC" = EXCLUDED."EVENT_TIME_UTC",
+      "RECEIVED_AT_UTC" = EXCLUDED."RECEIVED_AT_UTC",
+      "BUSINESS_DATE" = EXCLUDED."BUSINESS_DATE",
+      "SKU" = EXCLUDED."SKU",
+      "QTY" = EXCLUDED."QTY",
+      "GROSS_AMOUNT_IDR" = EXCLUDED."GROSS_AMOUNT_IDR",
+      "TAX_AMOUNT_IDR" = EXCLUDED."TAX_AMOUNT_IDR",
+      "NET_REVENUE_IDR" = EXCLUDED."NET_REVENUE_IDR",
+      "MEMBER_ID" = EXCLUDED."MEMBER_ID"
+    WHERE EXCLUDED."RECEIVED_AT_UTC" >= "TB_T_ONLINE_EVENT"."RECEIVED_AT_UTC"
+    `,
+    params,
+  );
+}
+
 async function main(): Promise<void> {
   const startedAt = Date.now();
   const dataDir = resolveDataDir();
@@ -65,15 +192,19 @@ async function main(): Promise<void> {
   console.log(`[Ingest] Reading data from ${dataDir}...`);
   const {
     stores,
-    posLines,
-    onlineEvents,
+    posLines: rawPosLines,
+    onlineEvents: rawOnlineEvents,
     posFilesCount,
     skippedUnlistedStorePos,
     skippedUnlistedStoreEvents,
   } = loadAllNormalizedData(dataDir, calculator);
 
+  // Latest-wins in-batch deduplication prevents duplicate conflict keys within a single SQL upsert
+  const posLines = calculator.deduplicatePosLines(rawPosLines);
+  const onlineEvents = calculator.deduplicateOnlineEvents(rawOnlineEvents);
+
   console.log(
-    `[Ingest] Parsed ${stores.size} stores, ${posFilesCount} POS files (${posLines.length} rows, ${skippedUnlistedStorePos} unlisted skipped), ${onlineEvents.length} online events (${skippedUnlistedStoreEvents} unlisted skipped).`,
+    `[Ingest] Parsed ${stores.size} stores, ${posFilesCount} POS files (${rawPosLines.length} raw -> ${posLines.length} unique rows, ${skippedUnlistedStorePos} unlisted skipped), ${rawOnlineEvents.length} raw -> ${onlineEvents.length} unique online events (${skippedUnlistedStoreEvents} unlisted skipped).`,
   );
 
   await AppDataSource.initialize();
@@ -89,91 +220,82 @@ async function main(): Promise<void> {
     await seedDefaultUsers();
 
     console.log(
-      '[Ingest] Bulk-inserting TB_T_POS_LINE (idempotent ON CONFLICT DO NOTHING)...',
+      '[Ingest] Upserting TB_T_POS_LINE (timestamp-guarded ON CONFLICT DO UPDATE)...',
     );
     for (let i = 0; i < posLines.length; i += BATCH_SIZE) {
-      const chunk = posLines.slice(i, i + BATCH_SIZE).map((l) => ({
-        storeId: l.storeId,
-        txnId: l.txnId,
-        lineNo: l.lineNo,
-        posTerminal: l.posTerminal,
-        posVersion: l.posVersion,
-        txnTime: l.txnTime,
-        businessDate: l.businessDate,
-        txnType: l.txnType,
-        sku: l.sku,
-        qty: l.qty,
-        unitPriceIdr: String(l.unitPriceIdr),
-        discountAmountIdr: String(l.discountAmountIdr),
-        rawAmountIdr: String(l.rawAmountIdr),
-        netRevenueIdr: String(l.netRevenueIdr),
-        paymentMethod: l.paymentMethod,
-        memberId: l.memberId,
-        sourceFolder: l.sourceFolder,
-      }));
-      await AppDataSource.createQueryBuilder()
-        .insert()
-        .into(PosLineEntity)
-        .values(chunk)
-        .orIgnore()
-        .execute();
+      await upsertPosLinesBatch(posLines.slice(i, i + BATCH_SIZE));
     }
 
     console.log(
-      '[Ingest] Bulk-inserting TB_T_ONLINE_EVENT (idempotent ON CONFLICT DO NOTHING)...',
+      '[Ingest] Upserting TB_T_ONLINE_EVENT (timestamp-guarded ON CONFLICT DO UPDATE)...',
     );
     for (let i = 0; i < onlineEvents.length; i += BATCH_SIZE) {
-      const chunk = onlineEvents.slice(i, i + BATCH_SIZE).map((e) => ({
-        eventId: e.eventId,
-        eventType: e.eventType,
-        orderId: e.orderId,
-        lineNo: e.lineNo,
-        storeId: e.storeId,
-        eventTimeUtc: e.eventTimeUtc,
-        receivedAtUtc: e.receivedAtUtc,
-        businessDate: e.businessDate,
-        sku: e.sku,
-        qty: e.qty,
-        grossAmountIdr: String(e.grossAmountIdr),
-        taxAmountIdr: String(e.taxAmountIdr),
-        netRevenueIdr: String(e.netRevenueIdr),
-        memberId: e.memberId,
-      }));
-      await AppDataSource.createQueryBuilder()
-        .insert()
-        .into(OnlineEventEntity)
-        .values(chunk)
-        .orIgnore()
-        .execute();
+      await upsertOnlineEventsBatch(onlineEvents.slice(i, i + BATCH_SIZE));
     }
 
-    console.log('[Ingest] Rebuilding TB_R_DAILY_SALES pre-aggregated table...');
+    // Collect only the impacted (storeId, businessDate) pairs for targeted TB_R_DAILY_SALES upsert
+    const impactedPairs = new Map<string, { storeId: string; businessDate: string }>();
+    for (const l of posLines) {
+      impactedPairs.set(`${l.storeId}|${l.businessDate}`, {
+        storeId: l.storeId,
+        businessDate: l.businessDate,
+      });
+    }
+    for (const e of onlineEvents) {
+      impactedPairs.set(`${e.storeId}|${e.businessDate}`, {
+        storeId: e.storeId,
+        businessDate: e.businessDate,
+      });
+    }
+
+    const impactedStoreIds = Array.from(impactedPairs.values()).map((p) => p.storeId);
+    const impactedDates = Array.from(impactedPairs.values()).map((p) => p.businessDate);
+
+    console.log(
+      `[Ingest] Targeted upsert of ${impactedPairs.size} impacted store-days into TB_R_DAILY_SALES...`,
+    );
     await AppDataSource.transaction(async (manager) => {
-      await manager.query(`DELETE FROM "TB_R_DAILY_SALES"`);
-      await manager.query(`
-        WITH pos_agg AS (
-          SELECT "STORE_ID", "BUSINESS_DATE", SUM("NET_REVENUE_IDR")::BIGINT AS pos_net
-          FROM "TB_T_POS_LINE"
-          GROUP BY "STORE_ID", "BUSINESS_DATE"
+      await manager.query(
+        `
+        WITH impacted AS (
+          SELECT store_id, business_date
+          FROM unnest($1::varchar[], $2::date[]) AS t(store_id, business_date)
+        ),
+        pos_agg AS (
+          SELECT p."STORE_ID" AS store_id, p."BUSINESS_DATE" AS business_date, SUM(p."NET_REVENUE_IDR")::BIGINT AS pos_net
+          FROM "TB_T_POS_LINE" p
+          INNER JOIN impacted i
+            ON p."STORE_ID" = i.store_id AND p."BUSINESS_DATE" = i.business_date
+          GROUP BY p."STORE_ID", p."BUSINESS_DATE"
         ),
         online_agg AS (
-          SELECT "STORE_ID", "BUSINESS_DATE", SUM("NET_REVENUE_IDR")::BIGINT AS online_net
-          FROM "TB_T_ONLINE_EVENT"
-          GROUP BY "STORE_ID", "BUSINESS_DATE"
+          SELECT o."STORE_ID" AS store_id, o."BUSINESS_DATE" AS business_date, SUM(o."NET_REVENUE_IDR")::BIGINT AS online_net
+          FROM "TB_T_ONLINE_EVENT" o
+          INNER JOIN impacted i
+            ON o."STORE_ID" = i.store_id AND o."BUSINESS_DATE" = i.business_date
+          GROUP BY o."STORE_ID", o."BUSINESS_DATE"
         )
         INSERT INTO "TB_R_DAILY_SALES"
           ("STORE_ID", "BUSINESS_DATE", "POS_NET_REVENUE_IDR", "ONLINE_NET_REVENUE_IDR", "NET_REVENUE_IDR", "UPDATED_AT")
         SELECT
-          COALESCE(p."STORE_ID", o."STORE_ID") AS store_id,
-          COALESCE(p."BUSINESS_DATE", o."BUSINESS_DATE") AS business_date,
-          COALESCE(p.pos_net, 0) AS pos_net,
-          COALESCE(o.online_net, 0) AS online_net,
-          COALESCE(p.pos_net, 0) + COALESCE(o.online_net, 0) AS total_net,
+          i.store_id,
+          i.business_date,
+          COALESCE(p.pos_net, 0),
+          COALESCE(o.online_net, 0),
+          COALESCE(p.pos_net, 0) + COALESCE(o.online_net, 0),
           now()
-        FROM pos_agg p
-        FULL OUTER JOIN online_agg o
-          ON p."STORE_ID" = o."STORE_ID" AND p."BUSINESS_DATE" = o."BUSINESS_DATE"
-      `);
+        FROM impacted i
+        LEFT JOIN pos_agg p ON i.store_id = p.store_id AND i.business_date = p.business_date
+        LEFT JOIN online_agg o ON i.store_id = o.store_id AND i.business_date = o.business_date
+        ON CONFLICT ("STORE_ID", "BUSINESS_DATE")
+        DO UPDATE SET
+          "POS_NET_REVENUE_IDR" = EXCLUDED."POS_NET_REVENUE_IDR",
+          "ONLINE_NET_REVENUE_IDR" = EXCLUDED."ONLINE_NET_REVENUE_IDR",
+          "NET_REVENUE_IDR" = EXCLUDED."NET_REVENUE_IDR",
+          "UPDATED_AT" = now()
+        `,
+        [impactedStoreIds, impactedDates],
+      );
     });
 
     const septSummary = await AppDataSource.query(`
@@ -234,9 +356,14 @@ async function main(): Promise<void> {
       });
       try {
         const nextVer = await redis.incr('ns_ver:sales');
-        console.log(`[Ingest] Invalidated Redis sales cache (version -> ${nextVer}).`);
+        console.log(
+          `[Ingest] Invalidated Redis sales cache (version -> ${nextVer}).`,
+        );
       } catch (err) {
-        console.warn('[Ingest] Redis cache bump skipped (fail-open):', (err as Error).message);
+        console.warn(
+          '[Ingest] Redis cache bump skipped (fail-open):',
+          (err as Error).message,
+        );
       } finally {
         await redis.quit().catch(() => undefined);
       }
