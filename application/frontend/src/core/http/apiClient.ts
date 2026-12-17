@@ -23,8 +23,6 @@ export function configureApiClient(opts: {
 
 function buildUrl(path: string, query?: Record<string, string | number | undefined>): string {
   const normalized = path.startsWith('/') ? path : `/${path}`
-  console.log(normalized);
-  console.log(API_BASE);
   const url = `${API_BASE}${normalized}`
   if (!query) return url
   const params = new URLSearchParams()
