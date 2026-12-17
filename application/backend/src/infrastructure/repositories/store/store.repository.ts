@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { Transactional } from 'typeorm-transactional';
 import { StoreRepositoryInterface } from '../../../domain/repositories/store/store.repository.interface.js';
 import { StoreReference } from '../../../domain/services/revenue-calculator.service.interface.js';
 import { StoreEntity } from '../../entity/store/store.entity.js';
@@ -40,6 +41,7 @@ export class StoreRepository implements StoreRepositoryInterface {
     };
   }
 
+  @Transactional()
   async upsertMany(stores: StoreReference[]): Promise<void> {
     if (stores.length === 0) return;
     await this.repository.upsert(stores, ['storeId']);

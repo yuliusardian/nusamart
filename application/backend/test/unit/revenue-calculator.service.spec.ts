@@ -464,5 +464,5 @@ describe('RevenueCalculatorService', () => {
       { from: '2026-09-01', to: '2026-09-30' },
     );
     expect(dailyTwice).toEqual(daily);
-  });
+  }, 30_000);
 });

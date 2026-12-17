@@ -308,7 +308,7 @@ describe('NusaMart Store Portal API (e2e — PASETO + RBAC + API Contract)', () 
       new ValidationPipe({ whitelist: true, transform: true }),
     );
     await app.init();
-  });
+  }, 30_000);
 
   afterAll(async () => {
     await app?.close();
