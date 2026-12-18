@@ -43,4 +43,8 @@
 
 ## 3. What changed from the first plan and why
 
-*(To be updated upon completion of the build, before final submission.)*
+1. **Nginx + Brotli Reverse Proxy & Clean Frontend Rebuild:** Testing the initial Vue template on Slow 3G took >70s (2.5 MB across 70+ chunks + 776 KB `.ttf` fonts). Rebuilt `application/frontend` with system fonts and native `fetch` (~47.8 KB gzipped / ~40 KB Brotli) served via Nginx with immutable `/assets/*` caching.
+2. **Fail-Open Redis Cache, Composite Index & Parallel Queries:** Added `IDX_DAILY_SALES_BDATE_STORE`, concurrent `Promise.all` summary/page queries, HTTP `Cache-Control`, and an optional fail-open Redis cache-aside layer (auto-invalidated on ingest) to cut TTFB while keeping Plan B local runs working without Redis.
+3. **Standardized Shape B Pagination & Token-Scoped `storeId`:** Moved pagination & summary into `meta` (`ResponsePaginationInterceptor`) and removed `storeId` from `store_manager` frontend requests so store scope derives strictly from the encrypted PASETO v3.local token (backend still rejects tampered `?storeId` with `403`).
+4. **Revised-Data Upserts, `@Transactional()` Atomicity & DB Audit History:** Upgraded ingestion from `ON CONFLICT DO NOTHING` to timestamp-guarded `DO UPDATE` wrapped in `typeorm-transactional` (`@Transactional()` + `REQUIRES_NEW` run status) and added append-only `TB_H_INGESTION_RUN` / `TB_H_DAILY_SALES_CHANGE` tables for DB traceability without adding UI scope creep.
+5. **Detailed CSV Option, Contract Validation & CI Pipeline:** Kept default `daily_sales.csv` strictly to the 3 graded columns while adding optional `?format=detailed` (7 columns), strict inbound/exported CSV validation tests, frontend-contract E2E assertions, and `.github/workflows/ci.yml`.
